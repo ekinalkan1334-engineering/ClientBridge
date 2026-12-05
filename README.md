@@ -1,310 +1,8 @@
+<a id="english"></a>
+
 # ClientBridge
 
-**Sipariş Senkronizasyonu ve Entegrasyon İzleme Paneli**
-
-ClientBridge, NovaShop Commerce üzerinden gelen sipariş webhook'larını alan, siparişleri PostgreSQL veritabanına kaydeden ve arka plan worker'ları aracılığıyla CRM sistemine aktaran asenkron bir entegrasyon uygulamasıdır. Uygulama; hata yönetimi, yeniden deneme, worker koordinasyonu, işlem sahipliği koruması ve sistem sağlığı kontrolleri içerir.
-
-React tabanlı arayüz, FastAPI backend, PostgreSQL, Docker Compose ve GitHub Actions CI kullanır. Projenin amacı, güvenilir backend ve entegrasyon sistemlerinde kullanılan temel tasarım yaklaşımlarını uygulamalı olarak göstermektir.
-
-## Ekran Görüntüleri
-
-### Dashboard
-
-![ClientBridge Dashboard](docs/images/dashboard.png)
-
-### Siparişler ve Aktivite Özeti
-
-![ClientBridge Siparişler ve Aktivite](docs/images/orders-activity.png)
-
-## Özellikler
-
-- **Asenkron sipariş işleme:** Webhook isteklerini kabul edip CRM senkronizasyonunu arka planda yürütme.
-- **Kalıcı veri saklama:** Siparişleri işlenmeden önce PostgreSQL'e kaydetme.
-- **Webhook tekrar kontrolü:** Aynı kayıtlı e-posta ve tutara sahip tekrarlar için `202 Accepted`, çelişen e-posta veya tutar için `409 Conflict` döndürme.
-- **Worker koordinasyonu:** Siparişlerin eşzamanlı alınmasını koordine etmek için `SELECT ... FOR UPDATE SKIP LOCKED` kullanma.
-- **Retry mekanizması:** HTTP `429`, HTTP `5xx` ve timeout gibi geçici CRM hatalarında yapılandırılmış yeniden deneme.
-- **Lease koruması:** İşlem sahipliğini kaybeden worker'ların güncel kayıtları değiştirmesini önlemeye yardımcı olma.
-- **Recovery mekanizması:** Uygun durumdaki eski `PROCESSING` kayıtlarını yeniden işlenebilir hâle getirme.
-- **Sistem sağlığı:** Veritabanı, CRM erişilebilirliği ve worker sağlığını kontrol etme.
-- **Docker Compose:** Veritabanı, migrasyon, API ve worker servislerini birlikte çalıştırma.
-- **Otomatik testler ve CI:** pytest testleri ve GitHub Actions iş akışı.
-
-## Proje Mimarisi
-
-```text
-NovaShop Commerce
-        |
-        | Sipariş Webhook'u
-        v
-   FastAPI Backend
-        |
-        | Doğrula ve kaydet
-        | HTTP 202 döndür
-        v
-    PostgreSQL
-        |
-        v
- Background Workers
-        |
-        | Idempotency-Key ile CRM isteği
-        v
-      Mock CRM
-        |
-        +---- Başarılı -------> SYNCED
-        |
-        +---- Geçici hata ----> Retry
-        |
-        +---- Retry sınırı ---> FAILED
-```
-
-## Sipariş İşleme Akışı
-
-1. API, sipariş webhook isteğini alır ve doğrular.
-2. Sipariş PostgreSQL'e `PENDING` durumuyla kaydedilir.
-3. API, sipariş kabul edildiğinde `202 Accepted` döndürür.
-4. Worker, uygun siparişi `SELECT ... FOR UPDATE SKIP LOCKED` kullanarak alır.
-5. Sipariş CRM'e `Idempotency-Key` başlığıyla gönderilir.
-6. Senkronizasyon başarılı olursa sipariş `SYNCED` durumuna geçer.
-7. Yeniden denenebilir hatalarda sipariş yapılandırılmış politikaya göre tekrar `PENDING` durumuna alınır.
-8. Deneme sınırı aşılırsa sipariş `FAILED` durumuna geçer.
-9. Recovery mekanizması, uygun durumdaki eski işlem kayıtlarını tekrar işlenebilir hâle getirebilir.
-10. Lease ve sahiplik kontrolleri, eski worker'ların güncel işlem sonuçlarını ezmesini önlemeye yardımcı olur.
-
-## Kullanılan Teknolojiler
-
-| Teknoloji | Kullanım amacı |
-|---|---|
-| React | Kullanıcı arayüzü |
-| Vite | Frontend geliştirme ve derleme |
-| JavaScript ve CSS | Arayüz mantığı ve tasarımı |
-| Python 3.11 | Backend çalışma ortamı |
-| FastAPI | REST API ve webhook endpoint'leri |
-| PostgreSQL | Kalıcı veri saklama |
-| SQLAlchemy 2.0 | ORM ve asenkron veritabanı işlemleri |
-| asyncpg | Asenkron PostgreSQL sürücüsü |
-| Alembic | Veritabanı migrasyonları |
-| Pydantic v2 | Veri doğrulama ve ayarlar |
-| HTTPX | HTTP ve CRM iletişimi |
-| pytest | Otomatik testler |
-| pytest-asyncio | Asenkron test desteği |
-| Docker Compose | Servis orkestrasyonu |
-| GitHub Actions | Sürekli entegrasyon (CI) |
-
-## Dosya ve Klasör Yapısı
-
-```text
-ClientBridge/
-├── .github/
-│   └── workflows/
-│       └── ci.yml
-├── docs/
-│   └── images/
-│       ├── dashboard.png
-│       └── orders-activity.png
-├── frontend/
-│   ├── src/
-│   └── package.json
-├── clientbridge/
-│   ├── app/
-│   │   ├── api/
-│   │   ├── core/
-│   │   ├── models/
-│   │   ├── schemas/
-│   │   ├── services/
-│   │   ├── workers/
-│   │   │   └── polling_worker.py
-│   │   └── main.py
-│   ├── alembic/
-│   ├── tests/
-│   ├── Dockerfile
-│   ├── docker-compose.yml
-│   ├── alembic.ini
-│   └── requirements.txt
-├── requirements.txt
-└── README.md
-```
-
-## Kurulum
-
-### Gereksinimler
-
-- Python 3.11
-- Git
-- Docker Desktop ve Docker Compose
-- Frontend'i yerel olarak çalıştırmak için Node.js ve npm
-
-### 1. Projeyi Klonlayın
-
-```bash
-git clone https://github.com/ekinalkan1334-engineering/ClientBridge.git
-cd ClientBridge
-```
-
-### 2. Ortam Değişkenlerini Ayarlayın
-
-Backend ve Docker yapılandırması için gereken ortam değişkenlerini ilgili `.env` dosyasında tanımlayın. Gerçek şifreleri, API anahtarlarını veya diğer gizli bilgileri GitHub'a yüklemeyin.
-
-Proje kök dizininde yerel Python ortamı oluşturmak için:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-```
-
-### 3. Docker Servislerini Başlatın
-
-`docker-compose.yml` dosyasının bulunduğu dizinde:
-
-```bash
-docker compose up --build -d
-docker compose ps
-docker compose logs --tail=100 api worker
-```
-
-Mevcut Docker Compose yapılandırmasında API, bilgisayarda `8001` portundan erişilebilir.
-
-### 4. Sistem Sağlığını Kontrol Edin
-
-Yerel API:
-
-```bash
-curl -i http://127.0.0.1:8001/health/ready
-```
-
-Canlı deployment:
-
-```bash
-curl --max-time 20 -i https://clientbridge-api-6qn6.onrender.com/health/ready
-```
-
-Sağlıklı durumda endpoint `200 OK` döndürür ve veritabanı, CRM ve worker kontrollerini raporlar.
-
-### 5. Swagger UI
-
-Yerel API çalışırken tarayıcıda şu adresi açın:
-
-http://127.0.0.1:8001/docs
-
-### 6. Frontend'i Başlatın
-
-`frontend` klasöründe:
-
-```bash
-npm install
-npm run dev
-```
-
-Vite yerel adresi terminalde gösterir. Frontend API adresinin çalışan backend yapılandırmasıyla eşleştiğinden emin olun.
-
-## API Endpoint'leri
-
-| Metot | Endpoint | Amaç |
-|---|---|---|
-| `POST` | `/webhooks/orders` | Sipariş webhook'u almak |
-| `GET` | `/orders` | Siparişleri listelemek |
-| `GET` | `/health/ready` | Uygulama sağlığını kontrol etmek |
-| `GET` | `/docs` | Swagger dokümantasyonu |
-
-### Webhook Yinelenme Davranışı
-
-| Senaryo | Yanıt |
-|---|---|
-| Yeni ve geçerli sipariş | `202 Accepted` |
-| Aynı sipariş kimliği ve aynı kayıtlı e-posta/tutar | `202 Accepted` |
-| Aynı sipariş kimliği fakat farklı kayıtlı e-posta veya tutar | `409 Conflict` |
-
-Mevcut uygulama yinelenen siparişleri kontrol ederken kayıtlı müşteri e-postasını ve toplam tutarı karşılaştırır. Ürünler ve para birimi dâhil tüm alanları karşılaştırmaz.
-
-## Güvenilirlik ve Testler
-
-### Otomatik Testler
-
-Backend dizininde, sanal ortam etkin durumdayken çalıştırın:
-
-```bash
-python -m pytest -q
-```
-
-Son doğrulanmış odaklı test çalışması:
-
-**`11 passed in 0.81s`**
-
-Çalıştırılan komut:
-
-```bash
-python -m pytest tests/test_crm_service.py tests/test_worker_safety.py tests/test_webhooks.py -v
-```
-
-Bu 11 test; retry backoff, timeout sınıflandırması, lease ve işlem sahipliği güvenliği, retry sınırı ve webhook davranışlarını kapsadı.
-
-Daha önce ayrı olarak başarılı olan testler:
-
-- PostgreSQL concurrency testi: `1 passed`.
-- Recovery service testi: `1 passed`.
-
-Bu sonuçlar ayrı test çalıştırmalarından alınmıştır; mevcut tüm testlerin tek seferde çalıştırıldığı bir sonuç olarak değerlendirilmemelidir.
-
-### Çalışma Zamanında Doğrulananlar
-
-- **Docker servisleri:** API ve veritabanı sağlıklıydı; iki worker konteyneri çalışıyordu.
-- **Canlı readiness:** Deployment endpoint'i `200 OK` döndürdü ve veritabanı, CRM ve worker kontrolleri `true` raporladı.
-- **GitHub Actions:** CI iş akışı yeşil başarılı durumuyla gözlemlendi.
-- **CRM retry davranışı:** Bir test siparişi HTTP `500` hatası aldı, `retry=1` ile `PENDING` durumuna döndü ve daha sonra başarılı senkronizasyon logu (`SYNCED`) görüldü.
-- **Worker kesintisi denemesi:** İşlem sırasında bir worker zorla durduruldu. Sipariş daha sonra `PENDING` durumuna döndü ve diğer worker tarafından yeniden alındı; ancak beş deneme sonrasında `FAILED` durumuna ulaştı.
-- **Gerçek timeout ve başarı:** Timeout sınıflandırması otomatik testlerde doğrulandı. Gerçek CRM timeout'undan sonra teslimatın başarıyla tamamlandığı uçtan uca senaryo henüz doğrulanmadı.
-- **Crash recovery:** Worker çökmesinden sonra siparişin `SYNCED` durumuna ulaştığı başarılı uçtan uca senaryo henüz doğrulanmadı.
-
-Worker kesintisi testi başarılı recovery olarak raporlanmamaktadır. Test siparişinin `FAILED` olması, CRM gecikmesi, retry zamanlaması ve recovery davranışının daha fazla incelenmesi gerektiğini göstermektedir.
-
-### PostgreSQL Worker Eşzamanlılığı
-
-Daha önce başarıyla tamamlanan PostgreSQL concurrency testi (`1 passed`), aynı siparişi eşzamanlı olarak almaya çalışan iki işlemden yalnızca birinin başarılı şekilde siparişi claim etmesini kontrol eder.
-
-Bu test, sipariş claim etme yolunu doğrular; tüm hata senaryolarında mükerrer CRM yan etkilerinin imkânsız olduğunu tek başına kanıtlamaz. CRM tarafındaki idempotency davranışı ayrıca doğrulanmalıdır.
-
-## Sürekli Entegrasyon (CI)
-
-GitHub Actions, yapılandırılmış depo olayları tetiklendiğinde otomatik test iş akışını çalıştırır.
-
-Geliştirme sırasında iş akışı yeşil başarılı durumuyla gözlemlendi.
-
-[ClientBridge GitHub Actions](https://github.com/ekinalkan1334-engineering/ClientBridge/actions)
-
-## Canlı Deployment
-
-Canlı API readiness endpoint'i:
-
-https://clientbridge-api-6qn6.onrender.com/health/ready
-
-Son manuel kontrolde endpoint `200 OK` döndürdü ve veritabanı, CRM ve worker kontrollerini `true` olarak raporladı. Bu, kontrol anındaki sağlığı gösterir; kesintisiz erişilebilirlik garantisi değildir.
-
-## Bilinen Sınırlamalar ve Gelecekteki Geliştirmeler
-
-- Worker çökmesi sonrası siparişin `SYNCED` durumuna ulaştığı başarılı uçtan uca recovery testini tamamlamak.
-- Gerçek CRM timeout'u sonrası başarılı teslimat senaryosunu doğrulamak.
-- Mock CRM gecikmesi ile istemci timeout ve retry zamanlamasının etkileşimini incelemek.
-- Yinelenen sipariş kontrolünü ürünler ve para birimi dâhil tüm payload alanlarını kapsayacak şekilde genişletmek.
-- CRM tarafı idempotency davranışını eşzamanlı isteklerle daha ayrıntılı test etmek.
-- Gerçek CRM sağlayıcısıyla entegrasyon.
-- Kimlik doğrulama, rol tabanlı yetkilendirme, metrikler ve alarm mekanizmaları eklemek.
-- Üretim deployment ve operasyonel gereksinimlerini gözden geçirmek.
-
-## Projenin Amacı
-
-ClientBridge; backend geliştirme, asenkron işleme, veritabanı işlemleri, API entegrasyonu, retry ve recovery stratejileri, container orkestrasyonu, otomatik testler ve sürekli entegrasyon konularında uygulamalı deneyim kazanmak amacıyla geliştirilmiştir.
-
----
-
-**Geliştirici:** Ekin Alkan
-
-**GitHub:** [ekinalkan1334-engineering](https://github.com/ekinalkan1334-engineering)
-
-**Proje deposu:** [ClientBridge](https://github.com/ekinalkan1334-engineering/ClientBridge)
-
----
-
-# ClientBridge
+**English** | [Türkçe](#turkce)
 
 **Order Synchronization and Integration Monitoring Dashboard**
 
@@ -608,3 +306,313 @@ ClientBridge was developed to gain practical experience with backend engineering
 **GitHub:** [ekinalkan1334-engineering](https://github.com/ekinalkan1334-engineering)
 
 **Repository:** [ClientBridge](https://github.com/ekinalkan1334-engineering/ClientBridge)
+
+---
+
+<a id="turkce"></a>
+
+# ClientBridge
+
+[English](#english) | **Türkçe**
+
+**Sipariş Senkronizasyonu ve Entegrasyon İzleme Paneli**
+
+ClientBridge, NovaShop Commerce üzerinden gelen sipariş webhook'larını alan, siparişleri PostgreSQL veritabanına kaydeden ve arka plan worker'ları aracılığıyla CRM sistemine aktaran asenkron bir entegrasyon uygulamasıdır. Uygulama; hata yönetimi, yeniden deneme, worker koordinasyonu, işlem sahipliği koruması ve sistem sağlığı kontrolleri içerir.
+
+React tabanlı arayüz, FastAPI backend, PostgreSQL, Docker Compose ve GitHub Actions CI kullanır. Projenin amacı, güvenilir backend ve entegrasyon sistemlerinde kullanılan temel tasarım yaklaşımlarını uygulamalı olarak göstermektir.
+
+## Ekran Görüntüleri
+
+### Dashboard
+
+![ClientBridge Dashboard](docs/images/dashboard.png)
+
+### Siparişler ve Aktivite Özeti
+
+![ClientBridge Siparişler ve Aktivite](docs/images/orders-activity.png)
+
+## Özellikler
+
+- **Asenkron sipariş işleme:** Webhook isteklerini kabul edip CRM senkronizasyonunu arka planda yürütme.
+- **Kalıcı veri saklama:** Siparişleri işlenmeden önce PostgreSQL'e kaydetme.
+- **Webhook tekrar kontrolü:** Aynı kayıtlı e-posta ve tutara sahip tekrarlar için `202 Accepted`, çelişen e-posta veya tutar için `409 Conflict` döndürme.
+- **Worker koordinasyonu:** Siparişlerin eşzamanlı alınmasını koordine etmek için `SELECT ... FOR UPDATE SKIP LOCKED` kullanma.
+- **Retry mekanizması:** HTTP `429`, HTTP `5xx` ve timeout gibi geçici CRM hatalarında yapılandırılmış yeniden deneme.
+- **Lease koruması:** İşlem sahipliğini kaybeden worker'ların güncel kayıtları değiştirmesini önlemeye yardımcı olma.
+- **Recovery mekanizması:** Uygun durumdaki eski `PROCESSING` kayıtlarını yeniden işlenebilir hâle getirme.
+- **Sistem sağlığı:** Veritabanı, CRM erişilebilirliği ve worker sağlığını kontrol etme.
+- **Docker Compose:** Veritabanı, migrasyon, API ve worker servislerini birlikte çalıştırma.
+- **Otomatik testler ve CI:** pytest testleri ve GitHub Actions iş akışı.
+
+## Proje Mimarisi
+
+```text
+NovaShop Commerce
+        |
+        | Sipariş Webhook'u
+        v
+   FastAPI Backend
+        |
+        | Doğrula ve kaydet
+        | HTTP 202 döndür
+        v
+    PostgreSQL
+        |
+        v
+ Background Workers
+        |
+        | Idempotency-Key ile CRM isteği
+        v
+      Mock CRM
+        |
+        +---- Başarılı -------> SYNCED
+        |
+        +---- Geçici hata ----> Retry
+        |
+        +---- Retry sınırı ---> FAILED
+```
+
+## Sipariş İşleme Akışı
+
+1. API, sipariş webhook isteğini alır ve doğrular.
+2. Sipariş PostgreSQL'e `PENDING` durumuyla kaydedilir.
+3. API, sipariş kabul edildiğinde `202 Accepted` döndürür.
+4. Worker, uygun siparişi `SELECT ... FOR UPDATE SKIP LOCKED` kullanarak alır.
+5. Sipariş CRM'e `Idempotency-Key` başlığıyla gönderilir.
+6. Senkronizasyon başarılı olursa sipariş `SYNCED` durumuna geçer.
+7. Yeniden denenebilir hatalarda sipariş yapılandırılmış politikaya göre tekrar `PENDING` durumuna alınır.
+8. Deneme sınırı aşılırsa sipariş `FAILED` durumuna geçer.
+9. Recovery mekanizması, uygun durumdaki eski işlem kayıtlarını tekrar işlenebilir hâle getirebilir.
+10. Lease ve sahiplik kontrolleri, eski worker'ların güncel işlem sonuçlarını ezmesini önlemeye yardımcı olur.
+
+## Kullanılan Teknolojiler
+
+| Teknoloji | Kullanım amacı |
+|---|---|
+| React | Kullanıcı arayüzü |
+| Vite | Frontend geliştirme ve derleme |
+| JavaScript ve CSS | Arayüz mantığı ve tasarımı |
+| Python 3.11 | Backend çalışma ortamı |
+| FastAPI | REST API ve webhook endpoint'leri |
+| PostgreSQL | Kalıcı veri saklama |
+| SQLAlchemy 2.0 | ORM ve asenkron veritabanı işlemleri |
+| asyncpg | Asenkron PostgreSQL sürücüsü |
+| Alembic | Veritabanı migrasyonları |
+| Pydantic v2 | Veri doğrulama ve ayarlar |
+| HTTPX | HTTP ve CRM iletişimi |
+| pytest | Otomatik testler |
+| pytest-asyncio | Asenkron test desteği |
+| Docker Compose | Servis orkestrasyonu |
+| GitHub Actions | Sürekli entegrasyon (CI) |
+
+## Dosya ve Klasör Yapısı
+
+```text
+ClientBridge/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+├── docs/
+│   └── images/
+│       ├── dashboard.png
+│       └── orders-activity.png
+├── frontend/
+│   ├── src/
+│   └── package.json
+├── clientbridge/
+│   ├── app/
+│   │   ├── api/
+│   │   ├── core/
+│   │   ├── models/
+│   │   ├── schemas/
+│   │   ├── services/
+│   │   ├── workers/
+│   │   │   └── polling_worker.py
+│   │   └── main.py
+│   ├── alembic/
+│   ├── tests/
+│   ├── Dockerfile
+│   ├── docker-compose.yml
+│   ├── alembic.ini
+│   └── requirements.txt
+├── requirements.txt
+└── README.md
+```
+
+## Kurulum
+
+### Gereksinimler
+
+- Python 3.11
+- Git
+- Docker Desktop ve Docker Compose
+- Frontend'i yerel olarak çalıştırmak için Node.js ve npm
+
+### 1. Projeyi Klonlayın
+
+```bash
+git clone https://github.com/ekinalkan1334-engineering/ClientBridge.git
+cd ClientBridge
+```
+
+### 2. Ortam Değişkenlerini Ayarlayın
+
+Backend ve Docker yapılandırması için gereken ortam değişkenlerini ilgili `.env` dosyasında tanımlayın. Gerçek şifreleri, API anahtarlarını veya diğer gizli bilgileri GitHub'a yüklemeyin.
+
+Proje kök dizininde yerel Python ortamı oluşturmak için:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+### 3. Docker Servislerini Başlatın
+
+`docker-compose.yml` dosyasının bulunduğu dizinde:
+
+```bash
+docker compose up --build -d
+docker compose ps
+docker compose logs --tail=100 api worker
+```
+
+Mevcut Docker Compose yapılandırmasında API, bilgisayarda `8001` portundan erişilebilir.
+
+### 4. Sistem Sağlığını Kontrol Edin
+
+Yerel API:
+
+```bash
+curl -i http://127.0.0.1:8001/health/ready
+```
+
+Canlı deployment:
+
+```bash
+curl --max-time 20 -i https://clientbridge-api-6qn6.onrender.com/health/ready
+```
+
+Sağlıklı durumda endpoint `200 OK` döndürür ve veritabanı, CRM ve worker kontrollerini raporlar.
+
+### 5. Swagger UI
+
+Yerel API çalışırken tarayıcıda şu adresi açın:
+
+http://127.0.0.1:8001/docs
+
+### 6. Frontend'i Başlatın
+
+`frontend` klasöründe:
+
+```bash
+npm install
+npm run dev
+```
+
+Vite yerel adresi terminalde gösterir. Frontend API adresinin çalışan backend yapılandırmasıyla eşleştiğinden emin olun.
+
+## API Endpoint'leri
+
+| Metot | Endpoint | Amaç |
+|---|---|---|
+| `POST` | `/webhooks/orders` | Sipariş webhook'u almak |
+| `GET` | `/orders` | Siparişleri listelemek |
+| `GET` | `/health/ready` | Uygulama sağlığını kontrol etmek |
+| `GET` | `/docs` | Swagger dokümantasyonu |
+
+### Webhook Yinelenme Davranışı
+
+| Senaryo | Yanıt |
+|---|---|
+| Yeni ve geçerli sipariş | `202 Accepted` |
+| Aynı sipariş kimliği ve aynı kayıtlı e-posta/tutar | `202 Accepted` |
+| Aynı sipariş kimliği fakat farklı kayıtlı e-posta veya tutar | `409 Conflict` |
+
+Mevcut uygulama yinelenen siparişleri kontrol ederken kayıtlı müşteri e-postasını ve toplam tutarı karşılaştırır. Ürünler ve para birimi dâhil tüm alanları karşılaştırmaz.
+
+## Güvenilirlik ve Testler
+
+### Otomatik Testler
+
+Backend dizininde, sanal ortam etkin durumdayken çalıştırın:
+
+```bash
+python -m pytest -q
+```
+
+Son doğrulanmış odaklı test çalışması:
+
+**`11 passed in 0.81s`**
+
+Çalıştırılan komut:
+
+```bash
+python -m pytest tests/test_crm_service.py tests/test_worker_safety.py tests/test_webhooks.py -v
+```
+
+Bu 11 test; retry backoff, timeout sınıflandırması, lease ve işlem sahipliği güvenliği, retry sınırı ve webhook davranışlarını kapsadı.
+
+Daha önce ayrı olarak başarılı olan testler:
+
+- PostgreSQL concurrency testi: `1 passed`.
+- Recovery service testi: `1 passed`.
+
+Bu sonuçlar ayrı test çalıştırmalarından alınmıştır; mevcut tüm testlerin tek seferde çalıştırıldığı bir sonuç olarak değerlendirilmemelidir.
+
+### Çalışma Zamanında Doğrulananlar
+
+- **Docker servisleri:** API ve veritabanı sağlıklıydı; iki worker konteyneri çalışıyordu.
+- **Canlı readiness:** Deployment endpoint'i `200 OK` döndürdü ve veritabanı, CRM ve worker kontrolleri `true` raporladı.
+- **GitHub Actions:** CI iş akışı yeşil başarılı durumuyla gözlemlendi.
+- **CRM retry davranışı:** Bir test siparişi HTTP `500` hatası aldı, `retry=1` ile `PENDING` durumuna döndü ve daha sonra başarılı senkronizasyon logu (`SYNCED`) görüldü.
+- **Worker kesintisi denemesi:** İşlem sırasında bir worker zorla durduruldu. Sipariş daha sonra `PENDING` durumuna döndü ve diğer worker tarafından yeniden alındı; ancak beş deneme sonrasında `FAILED` durumuna ulaştı.
+- **Gerçek timeout ve başarı:** Timeout sınıflandırması otomatik testlerde doğrulandı. Gerçek CRM timeout'undan sonra teslimatın başarıyla tamamlandığı uçtan uca senaryo henüz doğrulanmadı.
+- **Crash recovery:** Worker çökmesinden sonra siparişin `SYNCED` durumuna ulaştığı başarılı uçtan uca senaryo henüz doğrulanmadı.
+
+Worker kesintisi testi başarılı recovery olarak raporlanmamaktadır. Test siparişinin `FAILED` olması, CRM gecikmesi, retry zamanlaması ve recovery davranışının daha fazla incelenmesi gerektiğini göstermektedir.
+
+### PostgreSQL Worker Eşzamanlılığı
+
+Daha önce başarıyla tamamlanan PostgreSQL concurrency testi (`1 passed`), aynı siparişi eşzamanlı olarak almaya çalışan iki işlemden yalnızca birinin başarılı şekilde siparişi claim etmesini kontrol eder.
+
+Bu test, sipariş claim etme yolunu doğrular; tüm hata senaryolarında mükerrer CRM yan etkilerinin imkânsız olduğunu tek başına kanıtlamaz. CRM tarafındaki idempotency davranışı ayrıca doğrulanmalıdır.
+
+## Sürekli Entegrasyon (CI)
+
+GitHub Actions, yapılandırılmış depo olayları tetiklendiğinde otomatik test iş akışını çalıştırır.
+
+Geliştirme sırasında iş akışı yeşil başarılı durumuyla gözlemlendi.
+
+[ClientBridge GitHub Actions](https://github.com/ekinalkan1334-engineering/ClientBridge/actions)
+
+## Canlı Deployment
+
+Canlı API readiness endpoint'i:
+
+https://clientbridge-api-6qn6.onrender.com/health/ready
+
+Son manuel kontrolde endpoint `200 OK` döndürdü ve veritabanı, CRM ve worker kontrollerini `true` olarak raporladı. Bu, kontrol anındaki sağlığı gösterir; kesintisiz erişilebilirlik garantisi değildir.
+
+## Bilinen Sınırlamalar ve Gelecekteki Geliştirmeler
+
+- Worker çökmesi sonrası siparişin `SYNCED` durumuna ulaştığı başarılı uçtan uca recovery testini tamamlamak.
+- Gerçek CRM timeout'u sonrası başarılı teslimat senaryosunu doğrulamak.
+- Mock CRM gecikmesi ile istemci timeout ve retry zamanlamasının etkileşimini incelemek.
+- Yinelenen sipariş kontrolünü ürünler ve para birimi dâhil tüm payload alanlarını kapsayacak şekilde genişletmek.
+- CRM tarafı idempotency davranışını eşzamanlı isteklerle daha ayrıntılı test etmek.
+- Gerçek CRM sağlayıcısıyla entegrasyon.
+- Kimlik doğrulama, rol tabanlı yetkilendirme, metrikler ve alarm mekanizmaları eklemek.
+- Üretim deployment ve operasyonel gereksinimlerini gözden geçirmek.
+
+## Projenin Amacı
+
+ClientBridge; backend geliştirme, asenkron işleme, veritabanı işlemleri, API entegrasyonu, retry ve recovery stratejileri, container orkestrasyonu, otomatik testler ve sürekli entegrasyon konularında uygulamalı deneyim kazanmak amacıyla geliştirilmiştir.
+
+---
+
+**Geliştirici:** Ekin Alkan
+
+**GitHub:** [ekinalkan1334-engineering](https://github.com/ekinalkan1334-engineering)
+
+**Proje deposu:** [ClientBridge](https://github.com/ekinalkan1334-engineering/ClientBridge)
